@@ -36,7 +36,7 @@
 <main>
   <h1>Release approval</h1>
   <p class="small">FC LAW, PLLC &middot; Principal Attorney only</p>
-  <div class="notice">Use only <b>https://approve.law.frankscapital.com</b>. Compare the matter, document, full hash and checker verdicts (or waived checkers and override reason) below with the request before approving. Enrollment alone does not authorize releases; its public key needs a separate approved plugin PR. <span id="host"></span></div>
+  <div class="notice">Use only <b>https://approve.law.frankscapital.com</b>. Compare the matter, document, full hash and checker verdicts (or waived checkers and override reason) below with the request before approving. For a deadline change, compare the matter, Clio record, deadline, old date, new date and reason. Enrollment alone does not authorize releases; its public key needs a separate approved plugin PR. <span id="host"></span></div>
 
   <div class="card">
     <h2>1. Enroll a passkey</h2>
@@ -84,7 +84,7 @@
 // ---- Firm return URL (Principal Attorney sets this when uploading the page) ----
 // Paste the tokenized firm webhook URL between the quotes. Empty = copy only (no network).
 // Only an https URL on a *.viktor.com host is used; anything else is refused.
-const RETURN_URL = "https://api.viktor.com/api/triggers/in/webhook/wh_l2cJKBno2jY9i1IUbr4lauiv?token=vtrtok_dKNZoaZAWERByRZ2Nus_rTm5SlgnhLHzfgpcdpZ-5kY";
+const RETURN_URL = "";
 const $ = (id) => document.getElementById(id);
 const enc = new TextEncoder();
 const KEY = "fclaw-release-cred-v1";
@@ -179,12 +179,28 @@ function requestFromPaste(raw) {
   if (lines[0] === "-----BEGIN FC LAW REQUEST-----" && lines.at(-1) === "-----END FC LAW REQUEST-----") t = lines.slice(1, -1).join("\n");
   return t;
 }
+// D-613 deadline change: its own statement type, so it can never be read as a document
+// release. The plugin's verify_release.js parses exactly these fields in this order.
+const DEADLINE_LINES = [/^FC LAW DEADLINE CHANGE v1$/, /^role: principal-attorney$/, /^matter: \d{7}$/,
+  /^action: (move|delete|edit)$/, /^record: (clio-task|clio-calendar-entry) [1-9]\d{0,19}$/,
+  /^deadline: \S(.{0,198}\S)?$/, /^old-date: \d{4}-\d\d-\d\d$/, /^new-date: (\d{4}-\d\d-\d\d|none)$/,
+  /^change-sha256: [0-9a-f]{64}$/, /^reason: \S.{8,998}\S$/,
+  /^issued-at: \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/, /^nonce: [0-9a-f]{32}$/];
+function checkDeadlineChange(text, lines) {
+  if (text.includes("\r") || text !== text.normalize("NFC") || lines.length !== DEADLINE_LINES.length ||
+      lines.some((l, i) => !DEADLINE_LINES[i].test(l))) throw new Error("Malformed deadline change request.");
+  const action = lines[3].slice(8), oldDate = lines[6].slice(10), newDate = lines[7].slice(10);
+  if ((action === "delete") !== (newDate === "none") || (action === "move" && newDate === oldDate) ||
+      (action === "edit" && newDate !== oldDate)) throw new Error("Malformed deadline change: the action and dates do not agree.");
+}
 async function loadStatement(pasted) {
   try {
     if (location.origin !== "https://approve.law.frankscapital.com") throw new Error("Wrong host. Open https://approve.law.frankscapital.com.");
     const text = pasted === undefined ? decodeURIComponent(location.hash.slice(1)) : requestFromPaste(pasted);
     if (!text) { statement = ""; $("btnSign").disabled = true; $("stmt").textContent = "No release request loaded. Tap Paste request above, or open the approval link in Safari or Chrome. Enrollment is available above."; return; }
     const lines = text.split("\n");
+    if (lines[0] === "FC LAW DEADLINE CHANGE v1") checkDeadlineChange(text, lines);
+    else {
     if (text.includes("\r") || text !== text.normalize("NFC") || lines.length < 8 ||
         lines[0] !== "FC LAW RELEASE v1" || lines[1] !== "role: principal-attorney" ||
         !/^matter: \d{7}$/.test(lines[2]) || !/^document: .{1,200}$/.test(lines[3]) ||
@@ -206,6 +222,7 @@ async function loadStatement(pasted) {
     if (verdicts.some(v => v.includes("%"))) throw new Error("Malformed checker verdicts: this request uses the retired %20 spelling. Ask for a new request.");
     if ((!verdicts.length && !lines.includes("type: override")) || verdicts.some(v => !/^verdict: [a-z0-9-]+ [a-z-]+(?: [a-z-]+)* [0-9a-f]{64}$/.test(v)) ||
         JSON.stringify(verdicts) !== JSON.stringify([...verdicts].sort())) throw new Error("Malformed checker verdicts.");
+    }
     statement = text;
     $("stmt").textContent = statement;
     $("chal").textContent = hex(await sha256(enc.encode(statement)));
@@ -311,7 +328,7 @@ async function sendToFirm(text) {
 }
 $("btnTamper").onclick = async () => {
   const enrolled = JSON.parse(localStorage.getItem(KEY));
-  const changed = Object.assign({}, lastRecord, { statement: lastRecord.statement.replace(/content-sha256: [0-9a-f]{4}/, "content-sha256: 0000") });
+  const changed = Object.assign({}, lastRecord, { statement: lastRecord.statement.replace(/(content|change)-sha256: [0-9a-f]{4}/, "$1-sha256: 0000") });
   const res = await verify(changed, enrolled, changed.statement);
   show(res);
   $("tamperStatus").textContent = res.ok ? "Unexpected: a changed document passed." : "As expected: the same signature fails for a changed document. Tap Approve again to re-sign.";
