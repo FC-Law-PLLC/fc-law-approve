@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src https://*.viktor.com; img-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; connect-src https://*.viktor.com; img-src 'none'; base-uri 'none'; form-action 'none'">
 <title>FC LAW release</title>
 <style>
   :root { --bg:#F5F4F4; --panel:#fff; --text:#191919; --soft:#191919; --line:#E2E1E1; --accent:#191919; --good:#191919; --bad:#191919; --warn:#191919; }
@@ -76,15 +76,31 @@
     <button class="secondary" id="btnCopy" disabled>Copy record</button>
     <div class="status" id="copyStatus"></div>
     <div class="status" id="sendStatus"></div>
+    <div class="status" id="returnInfo"></div>
   </div>
-  <p class="small">No external scripts or telemetry. The only network request is the signed record, sent after you approve to the firm's return address when one is configured. The private key stays with your authenticator.</p>
+  <p class="small">No external scripts or telemetry. The page loads only its own optional config.js from this site; the only other network request is the signed record, sent after you approve to the firm's return address when one is configured. The private key stays with your authenticator.</p>
 </main>
+<!-- Optional site settings (the firm return URL). Kept on the approval site, beside this page,
+     so re-uploading this page never wipes them. Missing config.js = copy only. -->
+<script src="config.js"></script>
 <script>
 "use strict";
-// ---- Firm return URL (Principal Attorney sets this when uploading the page) ----
-// Paste the tokenized firm webhook URL between the quotes. Empty = copy only (no network).
+// ---- Firm return URL ----
+// The tokenized firm webhook URL lives in config.js on the approval site, beside this page:
+//   window.FCLAW_APPROVE_CONFIG = { returnUrl: "<the firm's https *.viktor.com webhook URL>" };
+// so re-uploading this page from the plugin never wipes it. RETURN_URL below is only the
+// fallback when config.js is missing or its returnUrl is empty; it ships empty and the plugin
+// never holds a real URL. Empty everywhere = copy only (no network).
 // Only an https URL on a *.viktor.com host is used; anything else is refused.
-const RETURN_URL = "https://api.viktor.com/api/triggers/in/webhook/wh_l2cJKBno2jY9i1IUbr4lauiv?token=vtrtok_BWHA2U5_C_LLG843zd0Wy-Jk5X7IKzWYKcqat1pN0tM";
+const RETURN_URL = "";
+function returnSetting() {
+  const cfg = window.FCLAW_APPROVE_CONFIG;
+  if (cfg === undefined || cfg === null) return { url: RETURN_URL, from: "this page" };
+  if (typeof cfg !== "object" || (cfg.returnUrl !== undefined && typeof cfg.returnUrl !== "string"))
+    return { url: "", from: "config.js", error: "config.js returnUrl is not text" };
+  if (!cfg.returnUrl) return { url: RETURN_URL, from: "this page" };
+  return { url: cfg.returnUrl, from: "config.js" };
+}
 const $ = (id) => document.getElementById(id);
 const enc = new TextEncoder();
 const KEY = "fclaw-release-cred-v1";
@@ -311,10 +327,20 @@ function returnTarget(url) {
   if (!/^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+viktor\.com$/.test(u.hostname)) throw new Error("host " + u.hostname + " is not a firm return host");
   return u.href;
 }
+// What the page will do with a signed record; never shows the URL or its token.
+function describeReturn() {
+  const setting = returnSetting();
+  if (setting.error) return "Auto-return refused (" + setting.error + "). Use Copy.";
+  if (!setting.url) return "Auto-return off: use Copy to return the record.";
+  try { returnTarget(setting.url); } catch (e) { return "Auto-return refused (" + e.message + "). Use Copy."; }
+  return "Auto-return on (address from " + setting.from + ").";
+}
 async function sendToFirm(text) {
-  if (!RETURN_URL) return false; // feature off: copy only, exactly as before
+  const setting = returnSetting();
+  if (setting.error) { $("sendStatus").textContent = "Not sent: return URL refused (" + setting.error + "). Use Copy."; return false; }
+  if (!setting.url) return false; // feature off: copy only, exactly as before
   let target;
-  try { target = returnTarget(RETURN_URL); }
+  try { target = returnTarget(setting.url); }
   catch (e) { $("sendStatus").textContent = "Not sent: return URL refused (" + e.message + "). Use Copy."; return false; }
   $("sendStatus").textContent = "Sending to the firm...";
   try {
@@ -342,6 +368,7 @@ $("btnCopy").onclick = async () => {
   catch (e) { const r = document.createRange(); r.selectNodeContents($("record")); const s = getSelection(); s.removeAllRanges(); s.addRange(r); $("copyStatus").textContent = "Selected; use Copy from the menu."; }
 };
 
+$("returnInfo").textContent = describeReturn();
 loadStatement();
 if (localStorage.getItem(KEY)) { $("regStatus").textContent = "An enrolled passkey is available on this browser."; showEnrollment(JSON.parse(localStorage.getItem(KEY))); }
 </script>
