@@ -224,6 +224,7 @@ async function loadStatement(pasted) {
         !/^issued-at: \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(lines.at(-2)) ||
         !/^nonce: [0-9a-f]{32}$/.test(lines.at(-1))) throw new Error("Malformed release request.");
     let verdicts = lines.slice(5, -2);
+    if (verdicts.at(-1) === "kind: signature-copy") verdicts = verdicts.slice(0, -1);
     if (verdicts[0] === "type: override") {
       const extra = verdicts;
       if (!/^kind: (engagement-letter|court-filing|deadline)$/.test(extra[1]) ||
