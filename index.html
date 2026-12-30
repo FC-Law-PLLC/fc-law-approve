@@ -225,16 +225,23 @@ async function loadStatement(pasted) {
         !/^nonce: [0-9a-f]{32}$/.test(lines.at(-1))) throw new Error("Malformed release request.");
     let verdicts = lines.slice(5, -2);
     if (verdicts.at(-1) === "kind: signature-copy") verdicts = verdicts.slice(0, -1);
-    if (verdicts[0] === "type: override") {
-      const extra = verdicts;
-      if (!/^kind: (engagement-letter|court-filing|deadline)$/.test(extra[1]) ||
+    const overrideIndex = verdicts.indexOf("type: override");
+    if (overrideIndex >= 0) {
+      const extra = verdicts.slice(overrideIndex);
+      if (!/^kind: (engagement-letter|court-filing|signature-copy|deadline)$/.test(extra[1]) ||
           !/^reason: \S.{8,998}\S$/.test(extra.at(-1))) throw new Error("Malformed override kind/reason.");
       const waived = extra.slice(2, -1);
-      const allowed = { "engagement-letter": ["engagement-figures-verifier"], "court-filing": ["authority-verifier", "filing-readiness-checker"], deadline: ["docket-verifier"] }[extra[1].slice(6)];
+      const allowed = { "engagement-letter": ["engagement-figures-verifier"], "court-filing": ["authority-verifier", "filing-readiness-checker"], "signature-copy": ["authority-verifier", "filing-readiness-checker"], deadline: ["docket-verifier"] }[extra[1].slice(6)];
       if (!waived.length || new Set(waived).size !== waived.length ||
           waived.some(w => !allowed.includes(w.slice(8)) || !w.startsWith("waived: ")) ||
           JSON.stringify(waived) !== JSON.stringify([...waived].sort())) throw new Error("Malformed waived checkers.");
-      verdicts = []; // an override explicitly waives checks; it must not masquerade as a clean verdict
+      // Only signature-copy overrides carry recorded-report snapshots; failures
+      // are explicitly "not-passing", never clean checker verdicts.
+      verdicts = verdicts.slice(0, overrideIndex);
+      if (extra[1] !== "kind: signature-copy" && verdicts.length) throw new Error("Malformed override verdicts.");
+      if (verdicts.some(v => !allowed.includes(v.split(" ")[1])) ||
+          new Set(verdicts.map(v => v.split(" ")[1])).size !== verdicts.length)
+        throw new Error("Malformed override report checkers.");
     }
     if (verdicts.some(v => v.includes("%"))) throw new Error("Malformed checker verdicts: this request uses the retired %20 spelling. Ask for a new request.");
     if ((!verdicts.length && !lines.includes("type: override")) || verdicts.some(v => !/^verdict: [a-z0-9-]+ [a-z-]+(?: [a-z-]+)* [0-9a-f]{64}$/.test(v)) ||
